@@ -262,7 +262,7 @@ async function runNoAiTestcase({ page, tc, startUrl, secrets, hooks, errors }) {
           break;
         }
         case 'assert_no_errors': {
-          const fatal = (errors || []).filter((e) => e.type === 'pageerror' || e.type === 'http');
+          const fatal = (errors || []).filter((e) => e.type === 'pageerror' || (e.type === 'http' && /^5\d\d\b/.test(e.text || '')));
           if (fatal.length > 0) {
             throw new Error(`Phát hiện ${fatal.length} lỗi: ${fatal.map((e) => e.text).slice(0, 3).join('; ')}`);
           }

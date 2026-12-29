@@ -46,13 +46,19 @@ async function newContext(browser, storageState) {
 function collectErrors(page) {
   const errors = [];
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push({ type: 'console', text: msg.text().slice(0, 500) });
+    if (msg.type() === 'error') {
+      const txt = msg.text().slice(0, 500);
+      // Skip generic Chromium status line because the response listener logs the exact method + URL.
+      if (/^Failed to load resource: the server responded with a status of \d+/.test(txt)) return;
+      errors.push({ type: 'console', text: txt });
+    }
   });
   page.on('pageerror', (err) => errors.push({ type: 'pageerror', text: String(err.message || err).slice(0, 500) }));
   page.on('response', (res) => {
     const s = res.status();
-    if (s >= 500 || (s >= 400 && res.request().resourceType() === 'document')) {
-      errors.push({ type: 'http', text: `${s} ${res.url().slice(0, 300)}` });
+    const rt = res.request().resourceType();
+    if (s >= 500 || (s >= 400 && ['document', 'xhr', 'fetch'].includes(rt))) {
+      errors.push({ type: 'http', text: `${s} ${res.request().method()} ${res.url().slice(0, 260)}` });
     }
   });
   return errors;
@@ -139,8 +145,6 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
         let id = 0;
         for (const el of ordered) {
           if (out.length >= maxElements) break;
-          id += 1;
-          el.setAttribute('data-wtb', String(id));
           const tag = el.tagName.toLowerCase();
           const type = el.getAttribute('type') || '';
           let labelText = '';
@@ -149,17 +153,28 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
             if (l) labelText = l.innerText;
           }
           if (!labelText && el.closest('label')) labelText = el.closest('label').innerText;
+          const text = clean(el.innerText || el.value, 80) || undefined;
+          const label = clean(labelText || el.getAttribute('aria-label') || el.getAttribute('title'), 60) || undefined;
+          const placeholder = clean(el.getAttribute('placeholder'), 50) || undefined;
+          const name = el.getAttribute('name') || undefined;
+          const href = tag === 'a' ? clean(el.getAttribute('href'), 80) : undefined;
+          // Skip empty decorative div/span elements that carry no text, label, or input meaning.
+          if (!['input', 'textarea', 'select'].includes(tag) && !text && !label && !placeholder && !name && !href) {
+            continue;
+          }
+          id += 1;
+          el.setAttribute('data-wtb', String(id));
           const item = {
             id,
             tag,
             type: type || undefined,
             role: el.getAttribute('role') || undefined,
             inModal: activeModal && activeModal.contains(el) ? true : undefined,
-            text: clean(el.innerText || el.value, 80) || undefined,
-            label: clean(labelText || el.getAttribute('aria-label') || el.getAttribute('title'), 60) || undefined,
-            placeholder: clean(el.getAttribute('placeholder'), 50) || undefined,
-            name: el.getAttribute('name') || undefined,
-            href: tag === 'a' ? clean(el.getAttribute('href'), 80) : undefined,
+            text,
+            label,
+            placeholder,
+            name,
+            href,
             value: ['input', 'textarea'].includes(tag) && type !== 'password' ? clean(el.value, 40) || undefined : undefined,
             checked: ['checkbox', 'radio'].includes(type) ? el.checked : undefined,
             disabled: el.disabled || undefined,

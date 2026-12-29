@@ -79,7 +79,9 @@ Finish with:
  {"done":{"status":"passed"|"failed"|"blocked","actual":"what actually happened","reason":"why"}}
 - "passed": every expected result was observed.
 - "failed": the application behaves differently from the expected result (this is a BUG in the app).
-- "blocked": you could not execute the steps (element missing, page error, unclear testcase, captcha...).
+- "blocked": you could not execute the steps (element missing, page crash, unclear testcase, captcha...).
+- When a popup/modal is open ([MODAL] elements), interact with elements inside the modal first (e.g. choose variant, click "Thêm vào giỏ" / confirm) rather than clicking background elements.
+- Ignore unrelated background network/console errors (e.g. analytics/tracking 405/404) unless the testcase specifically checks console/network errors; judge pass/fail strictly by the testcase's expected UI result.
 Be strict: only pass when the expected result is clearly visible. Do not repeat the same failing action more than twice.
 ${LANG_NOTE}
 Respond JSON only: {"thought":"short reasoning","action":{...}} or {"thought":"...","done":{...}}`;
