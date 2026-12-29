@@ -16,7 +16,7 @@ function trimSlash(s) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function postJson(url, headers, body, timeoutMs = 120000, maxRetries = 2) {
+async function postJson(url, headers, body, timeoutMs = 45000, maxRetries = 1) {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);

@@ -527,13 +527,29 @@ app.post(
 // ------------------------------------------------------------------ test runs
 
 const cancelled = new Set();
+const activeRuns = new Map(); // runId -> { closeBrowser: () => Promise<void> }
 
 app.post(
   '/api/teams/:teamId/projects/:projectId/runs/:runId/cancel',
   requireUser,
   wrap(async (req, res) => {
+    const { teamId, projectId, runId } = req.params;
     await loadTeam(req);
-    cancelled.add(req.params.runId);
+    cancelled.add(runId);
+
+    const active = activeRuns.get(runId);
+    if (active) {
+      active.closeBrowser().catch(() => {});
+    }
+
+    const rRef = projectRef(teamId, projectId).collection('runs').doc(runId);
+    const snap = await rRef.get();
+    if (snap.exists && snap.data().status === 'running') {
+      await rRef.update({ status: 'cancelled', finishedAt: Date.now(), current: null });
+      await projectRef(teamId, projectId).update({
+        lastRun: { id: runId, status: 'cancelled', totals: snap.data().totals || {}, at: Date.now() },
+      }).catch(() => {});
+    }
     res.json({ ok: true });
   })
 );
@@ -595,6 +611,11 @@ app.post(
 
     try {
       browser = await B.launchBrowser();
+      activeRuns.set(runId, {
+        closeBrowser: async () => {
+          if (browser) await browser.close().catch(() => {});
+        },
+      });
       const secrets = await loadProjectSecrets(teamId, projectId, project);
       let storageState = null;
 
@@ -690,6 +711,7 @@ app.post(
     } finally {
       clearInterval(heartbeat);
       cancelled.delete(runId);
+      activeRuns.delete(runId);
       release();
       if (browser) await browser.close().catch(() => {});
       res.end();

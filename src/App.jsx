@@ -180,7 +180,10 @@ export default function App() {
     if (!team || !project) return;
     try {
       await api(`/api/teams/${team.id}/projects/${project.id}/runs/${runId}/cancel`, { method: 'POST' });
-      notify('Đã gửi yêu cầu dừng');
+      runAbortRef.current?.abort();
+      runAbortRef.current = null;
+      setRunning(false);
+      notify('Đã dừng lần chạy');
     } catch (err) {
       notify(err.message, true);
     }
