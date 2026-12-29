@@ -10,6 +10,7 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const firebaseConfig = require('./firebase-applet-config.json');
 const B = require('./server/browser');
 const { generateSuite, runTestcase, performLogin } = require('./server/agent');
+const { generateSuiteNoAi, runNoAiTestcase, performLoginNoAi } = require('./server/noai');
 const { complete, DEFAULT_BASE_URLS } = require('./server/llm');
 
 const adminApp = initializeApp({ projectId: firebaseConfig.projectId });
@@ -442,7 +443,8 @@ app.post(
   wrap(async (req, res) => {
     await loadTeam(req);
     const project = await loadProject(req);
-    const llm = await loadLlm(req.params.teamId);
+    const engine = req.body.engine === 'noai' ? 'noai' : 'ai';
+    const llm = engine === 'noai' ? null : await loadLlm(req.params.teamId);
     const mode = req.body.mode === 'append' ? 'append' : 'replace';
     const release = acquireJob();
     let browser;
@@ -451,27 +453,36 @@ app.post(
       const ctx = await B.newContext(browser);
       const page = await ctx.newPage();
       const errors = B.collectErrors(page);
-      let loginNote = '';
-      if (project.login?.enabled) {
-        const secrets = await loadProjectSecrets(req.params.teamId, req.params.projectId, project);
-        const r = await performLogin({ page, llm, login: project.login, secrets, useVision: false, errors, hooks: { onStep: async () => {} } });
-        loginNote = r.status === 'passed' ? 'Bot đã đăng nhập thành công trước khi phân tích trang.' : `Bot không đăng nhập được (${r.reason}).`;
+      let suite;
+      if (engine === 'noai') {
+        if (project.login?.enabled) {
+          const secrets = await loadProjectSecrets(req.params.teamId, req.params.projectId, project);
+          await performLoginNoAi({ page, login: project.login, secrets, errors, hooks: { onStep: async () => {} } }).catch(() => {});
+        }
+        suite = await generateSuiteNoAi({ page, url: project.url, login: project.login });
+      } else {
+        let loginNote = '';
+        if (project.login?.enabled) {
+          const secrets = await loadProjectSecrets(req.params.teamId, req.params.projectId, project);
+          const r = await performLogin({ page, llm, login: project.login, secrets, useVision: false, errors, hooks: { onStep: async () => {} } });
+          loginNote = r.status === 'passed' ? 'Bot đã đăng nhập thành công trước khi phân tích trang.' : `Bot không đăng nhập được (${r.reason}).`;
+        }
+        await page.goto(project.url, { waitUntil: 'domcontentloaded' });
+        await B.settle(page);
+        const snap = await B.snapshot(page, { maxElements: 150, maxText: 5000 });
+        const existing =
+          mode === 'append' && project.testcases?.length
+            ? project.testcases.map((t) => `${t.id}: ${t.title}`).join('\n')
+            : '';
+        suite = await generateSuite({
+          llm,
+          url: project.url,
+          scenario: project.scenario,
+          pageSnapshot: B.formatSnapshot(snap) + (loginNote ? `\n\nNOTE: ${loginNote}` : ''),
+          loginEnabled: Boolean(project.login?.enabled),
+          existing,
+        });
       }
-      await page.goto(project.url, { waitUntil: 'domcontentloaded' });
-      await B.settle(page);
-      const snap = await B.snapshot(page, { maxElements: 150, maxText: 5000 });
-      const existing =
-        mode === 'append' && project.testcases?.length
-          ? project.testcases.map((t) => `${t.id}: ${t.title}`).join('\n')
-          : '';
-      const suite = await generateSuite({
-        llm,
-        url: project.url,
-        scenario: project.scenario,
-        pageSnapshot: B.formatSnapshot(snap) + (loginNote ? `\n\nNOTE: ${loginNote}` : ''),
-        loginEnabled: Boolean(project.login?.enabled),
-        existing,
-      });
       let checklist = suite.checklist;
       let testcases = suite.testcases;
       if (mode === 'append') {
@@ -503,7 +514,7 @@ app.post(
         checklist,
         testcases,
         updatedAt: Date.now(),
-        updatedBy: { uid: req.user.uid, name: req.user.name + ' (AI)' },
+        updatedBy: { uid: req.user.uid, name: req.user.name + (engine === 'noai' ? ' (Không AI)' : ' (AI)') },
       });
       res.json({ ok: true, count: { checklist: checklist.length, testcases: testcases.length } });
     } finally {
@@ -534,7 +545,8 @@ app.post(
     const { teamId, projectId } = req.params;
     await loadTeam(req);
     const project = await loadProject(req);
-    const llm = await loadLlm(teamId);
+    const engine = req.body.engine === 'noai' ? 'noai' : 'ai';
+    const llm = engine === 'noai' ? null : await loadLlm(teamId);
     const wanted = Array.isArray(req.body.testcaseIds) ? new Set(req.body.testcaseIds.map(String)) : null;
     const testcases = (project.testcases || []).filter((t) => (wanted ? wanted.has(t.id) : t.enabled !== false));
     if (!testcases.length) throw new HttpError(400, 'Không có testcase nào để chạy');
@@ -551,7 +563,7 @@ app.post(
       startedBy: { uid: req.user.uid, name: req.user.name },
       totals,
       url: project.url,
-      model: `${llm.provider}/${llm.model}`,
+      model: engine === 'noai' ? 'playwright (không AI)' : `${llm.provider}/${llm.model}`,
       suite: { checklist: project.checklist || [], testcases },
       current: null,
       login: null,
@@ -597,18 +609,18 @@ app.post(
         const t0 = Date.now();
         let r;
         try {
-          r = await performLogin({
-            page, llm, login: project.login, secrets, useVision: llm.useVision, errors,
-            hooks: {
-              isCancelled,
-              onStep: async (step, shot) => {
-                step.shotId = await saveShot(shot);
-                steps.push(step);
-                await resRef.update({ steps });
-                emit({ type: 'step', tcId: '__login', i: step.i });
-              },
+          const loginHooks = {
+            isCancelled,
+            onStep: async (step, shot) => {
+              step.shotId = await saveShot(shot);
+              steps.push(step);
+              await resRef.update({ steps });
+              emit({ type: 'step', tcId: '__login', i: step.i });
             },
-          });
+          };
+          r = engine === 'noai'
+            ? await performLoginNoAi({ page, login: project.login, secrets, errors, hooks: loginHooks })
+            : await performLogin({ page, llm, login: project.login, secrets, useVision: llm.useVision, errors, hooks: loginHooks });
         } catch (e) {
           r = { status: 'blocked', actual: '', reason: String(e.message || e).slice(0, 500) };
         }
@@ -640,18 +652,18 @@ app.post(
             errors = B.collectErrors(page);
             await page.goto(project.url, { waitUntil: 'domcontentloaded' }).catch((e) => errors.push({ type: 'nav', text: e.message.slice(0, 300) }));
             await B.settle(page);
-            r = await runTestcase({
-              page, llm, tc, startUrl: project.url, secrets, useVision: llm.useVision, errors, maxSteps: 18,
-              hooks: {
-                isCancelled,
-                onStep: async (step, shot) => {
-                  step.shotId = await saveShot(shot);
-                  steps.push(step);
-                  await resRef.update({ steps });
-                  emit({ type: 'step', tcId: tc.id, i: step.i });
-                },
+            const tcHooks = {
+              isCancelled,
+              onStep: async (step, shot) => {
+                step.shotId = await saveShot(shot);
+                steps.push(step);
+                await resRef.update({ steps });
+                emit({ type: 'step', tcId: tc.id, i: step.i });
               },
-            });
+            };
+            r = engine === 'noai'
+              ? await runNoAiTestcase({ page, tc, startUrl: project.url, secrets, errors, hooks: tcHooks })
+              : await runTestcase({ page, llm, tc, startUrl: project.url, secrets, useVision: llm.useVision, errors, maxSteps: 18, hooks: tcHooks });
           }
         } catch (e) {
           r = { status: 'blocked', actual: '', reason: 'Lỗi khi chạy: ' + String(e.message || e).slice(0, 500) };

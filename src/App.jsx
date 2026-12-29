@@ -140,10 +140,10 @@ export default function App() {
     }
   }
 
-  async function handleStartRun(testcaseIds) {
+  async function handleStartRun(testcaseIds, engine = 'noai') {
     if (!team || !project) return;
-    if (!team.llm?.model) {
-      notify('Vui lòng cấu hình AI trong mục "Cài đặt AI" trước.', true);
+    if (engine === 'ai' && !team.llm?.model) {
+      notify('Vui lòng cấu hình AI trong mục "Cài đặt AI" trước, hoặc chọn chạy Không AI.', true);
       setTab('settings');
       return;
     }
@@ -154,7 +154,7 @@ export default function App() {
     try {
       await streamRun(
         `/api/teams/${team.id}/projects/${project.id}/runs`,
-        testcaseIds ? { testcaseIds } : {},
+        { engine, ...(testcaseIds ? { testcaseIds } : {}) },
         (evt) => {
           if (evt.type === 'started') setActiveRunId(evt.runId);
           if (evt.type === 'done') {

@@ -125,8 +125,11 @@ export default function RunsTab({ team, project, activeRunId, onSelectRun, onSta
     <div>
       <div className="toolbar">
         <div className="toolbar-group">
-          <button className="btn btn-primary" disabled={isRunning} onClick={() => onStartRun(null)}>
-            {isRunning ? <><span className="spinner" /> Bot đang chạy...</> : 'Chạy kiểm thử mới'}
+          <button className="btn btn-primary" disabled={isRunning} onClick={() => onStartRun(null, 'noai')}>
+            {isRunning ? <><span className="spinner" /> Bot đang chạy...</> : 'Chạy mới (Không AI)'}
+          </button>
+          <button className="btn" disabled={isRunning} onClick={() => onStartRun(null, 'ai')}>
+            Chạy mới (AI)
           </button>
           {selectedRun?.status === 'running' && (
             <button className="btn btn-danger" onClick={() => onCancelRun(selectedRun.id)}>

@@ -109,13 +109,13 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
     }
   }
 
-  async function handleGenerate() {
-    if (!team.llm?.model) {
-      onNotify('Vui lòng cấu hình AI trong mục "Cài đặt AI" trước.', true);
+  async function handleGenerate(engine = 'noai') {
+    if (engine === 'ai' && !team.llm?.model) {
+      onNotify('Vui lòng cấu hình AI trong mục "Cài đặt AI" trước, hoặc dùng "Quét sinh test (Không AI)".', true);
       return;
     }
     if (genMode === 'replace' && (testcases.length || checklist.length)) {
-      if (!window.confirm('AI sẽ tạo mới và thay thế toàn bộ Checklist & Testcase hiện tại. Tiếp tục?')) {
+      if (!window.confirm('Thao tác này sẽ tạo mới và thay thế toàn bộ Checklist & Testcase hiện tại. Tiếp tục?')) {
         return;
       }
     }
@@ -123,10 +123,10 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
     try {
       const res = await api(`/api/teams/${team.id}/projects/${project.id}/generate`, {
         method: 'POST',
-        body: { mode: genMode },
+        body: { mode: genMode, engine },
       });
       setDirty(false);
-      onNotify(`Đã sinh ${res.count.checklist} checklist và ${res.count.testcases} testcase`);
+      onNotify(`Đã sinh ${res.count.checklist} checklist và ${res.count.testcases} testcase (${engine === 'noai' ? 'Không AI' : 'AI'})`);
     } catch (err) {
       onNotify(err.message, true);
     } finally {
@@ -153,12 +153,12 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
     }
   }
 
-  async function handleRunSelected() {
+  async function handleRunSelected(engine = 'noai') {
     if (dirty) {
       await saveSuite();
     }
     const ids = selectedIds.size > 0 ? Array.from(selectedIds) : null;
-    onStartRun(ids);
+    onStartRun(ids, engine);
   }
 
   function toggleSelect(id) {
@@ -213,23 +213,40 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
             <option value="replace">Sinh mới (thay thế)</option>
             <option value="append">Sinh bổ sung</option>
           </select>
-          <button className="btn btn-primary" onClick={handleGenerate} disabled={generating}>
+          <button className="btn btn-primary" onClick={() => handleGenerate('noai')} disabled={generating}>
             {generating ? (
               <>
-                <span className="spinner" /> Bot đang quét trang & sinh...
+                <span className="spinner" /> Đang quét trang...
               </>
             ) : (
-              'AI sinh Checklist + Testcase'
+              'Quét sinh test (Không AI)'
             )}
           </button>
           <button
             className="btn"
+            onClick={() => handleGenerate('ai')}
+            disabled={generating}
+            title="Dùng AI đã cấu hình để sinh từ kịch bản mô tả tự do"
+          >
+            AI sinh test
+          </button>
+          <button
+            className="btn btn-primary"
+            style={{ background: '#15803d', borderColor: '#15803d' }}
             disabled={generating || saving || (!testcases.length && !selectedIds.size)}
-            onClick={handleRunSelected}
+            onClick={() => handleRunSelected('noai')}
           >
             {selectedIds.size > 0
-              ? `Chạy ${selectedIds.size} testcase đã chọn`
-              : `Chạy tất cả (${enabledCount})`}
+              ? `Chạy Không AI (${selectedIds.size})`
+              : `Chạy Không AI (${enabledCount})`}
+          </button>
+          <button
+            className="btn"
+            disabled={generating || saving || (!testcases.length && !selectedIds.size)}
+            onClick={() => handleRunSelected('ai')}
+            title="Chạy bằng AI (tự hiểu các bước viết tự do)"
+          >
+            Chạy (AI)
           </button>
         </div>
 
@@ -259,9 +276,21 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
 
       {project.summary && (
         <div className="alert alert-info" style={{ fontSize: 12.5 }}>
-          <strong>Tóm tắt từ AI:</strong> {project.summary}
+          <strong>Tóm tắt quét trang:</strong> {project.summary}
         </div>
       )}
+
+      <details className="scenario-box" style={{ padding: '9px 14px' }}>
+        <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: 'var(--primary)' }}>
+          Cú pháp các bước chạy Không AI (miễn phí 100%, không cần API key)
+        </summary>
+        <div className="mono" style={{ fontSize: 12, marginTop: 8, lineHeight: 1.7, color: 'var(--text-muted)' }}>
+          <div><strong>goto:</strong> https://example.com &nbsp;·&nbsp; <strong>click:</strong> Đăng nhập &nbsp;·&nbsp; <strong>fill:</strong> Email = test@example.com &nbsp;(hỗ trợ <code>{'{{USERNAME}}'}</code>, <code>{'{{PASSWORD}}'}</code>)</div>
+          <div><strong>select:</strong> Quốc gia = Việt Nam &nbsp;·&nbsp; <strong>press:</strong> Enter &nbsp;·&nbsp; <strong>wait:</strong> 1000 &nbsp;·&nbsp; <strong>scroll:</strong> down</div>
+          <div><strong>assert_text:</strong> Thành công &nbsp;·&nbsp; <strong>assert_no_text:</strong> Lỗi &nbsp;·&nbsp; <strong>assert_url:</strong> /dashboard &nbsp;·&nbsp; <strong>assert_visible:</strong> input[type="password"]</div>
+          <div><strong>assert_no_errors</strong> (không lỗi JS / HTTP 5xx) &nbsp;·&nbsp; <strong>assert_images</strong> (mọi ảnh hiển thị tải OK)</div>
+        </div>
+      </details>
 
       <div className="panel">
         <div className="panel-head">
@@ -306,8 +335,8 @@ export default function SuiteTab({ team, project, onNotify, onStartRun }) {
                 <span className="mono">{project.url}</span>, phân tích cấu trúc và đề xuất bộ kiểm
                 thử, hoặc tự thêm thủ công / nhập từ Excel.
               </p>
-              <button className="btn btn-primary" onClick={handleGenerate} disabled={generating}>
-                AI sinh Checklist + Testcase
+              <button className="btn btn-primary" onClick={() => handleGenerate('noai')} disabled={generating}>
+                Quét sinh test (Không AI)
               </button>
             </div>
           ) : (

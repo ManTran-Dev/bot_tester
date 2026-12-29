@@ -14,26 +14,41 @@ function trimSlash(s) {
   return String(s || '').replace(/\/+$/, '');
 }
 
-async function postJson(url, headers, body, timeoutMs = 120000) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(`AI provider HTTP ${res.status}: ${text.slice(0, 600)}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function postJson(url, headers, body, timeoutMs = 120000, maxRetries = 2) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        const retryable = [429, 502, 503, 504].includes(res.status);
+        if (retryable && attempt < maxRetries) {
+          await sleep(2000 * (attempt + 1));
+          continue;
+        }
+        throw new Error(`AI provider HTTP ${res.status}: ${text.slice(0, 600)}`);
+      }
+      return JSON.parse(text);
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        if (attempt < maxRetries) {
+          await sleep(1500);
+          continue;
+        }
+        throw new Error('AI provider timed out');
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-    return JSON.parse(text);
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error('AI provider timed out');
-    throw e;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
