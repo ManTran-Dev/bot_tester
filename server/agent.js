@@ -105,7 +105,7 @@ async function runAgentLoop({ page, llm, goalText, secrets, maxSteps = 18, useVi
     if (hooks.isCancelled && hooks.isCancelled()) {
       return { status: 'blocked', actual: 'Đã hủy', reason: 'Lần chạy bị hủy bởi người dùng' };
     }
-    const snap = await B.snapshot(page);
+    const snap = await B.snapshot(page, { maxElements: 70, maxText: 1200 });
     const shot = useVision ? await B.screenshot(page, 40) : null;
     const recentErrors = errors.slice(-5).map((e) => `${e.type}: ${e.text}`).join('\n');
     const user = `${goalText}

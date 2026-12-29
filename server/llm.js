@@ -16,8 +16,25 @@ function trimSlash(s) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function parseRetryMs(res, text, attempt) {
+  const header = Number(res.headers.get('retry-after'));
+  if (Number.isFinite(header) && header > 0) {
+    return Math.min(Math.ceil(header * 1000) + 500, 35000);
+  }
+  const m = String(text || '').match(/try again in\s+([\d.]+)\s*(ms|s)/i);
+  if (m) {
+    const val = Number(m[1]);
+    const ms = m[2].toLowerCase() === 'ms' ? val : val * 1000;
+    if (Number.isFinite(ms) && ms > 0) {
+      return Math.min(Math.ceil(ms) + 800, 35000);
+    }
+  }
+  return Math.min(2500 * (attempt + 1), 15000);
+}
+
 async function postJson(url, headers, body, timeoutMs = 45000, maxRetries = 1) {
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  const maxAttempts = maxRetries + 2; // allow extra wait+retry specifically for 429 TPM limits
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -29,7 +46,11 @@ async function postJson(url, headers, body, timeoutMs = 45000, maxRetries = 1) {
       });
       const text = await res.text();
       if (!res.ok) {
-        const retryable = [429, 502, 503, 504].includes(res.status);
+        if (res.status === 429 && attempt < maxAttempts - 1) {
+          await sleep(parseRetryMs(res, text, attempt));
+          continue;
+        }
+        const retryable = [502, 503, 504].includes(res.status);
         if (retryable && attempt < maxRetries) {
           await sleep(2000 * (attempt + 1));
           continue;
