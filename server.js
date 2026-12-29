@@ -651,51 +651,70 @@ app.post(
         await ctx.close().catch(() => {});
       }
 
-      let order = 0;
-      for (const tc of testcases) {
-        if (isCancelled()) break;
-        order += 1;
-        await runRef.update({ current: { id: tc.id, title: tc.title } });
-        emit({ type: 'tc_start', tcId: tc.id });
-        const resRef = runRef.collection('results').doc(tc.id.replace(/\//g, '_'));
-        const steps = [];
-        await resRef.set({ tcId: tc.id, title: tc.title, order, status: 'running', steps, errors: [], startedAt: Date.now() });
-        const t0 = Date.now();
-        let r;
-        let errors = [];
-        let ctx;
-        try {
-          if (tc.requiresLogin && project.login?.enabled && !storageState) {
-            r = { status: 'blocked', actual: '', reason: 'Testcase cần đăng nhập nhưng bot không đăng nhập được' };
-          } else {
-            ctx = await B.newContext(browser, tc.requiresLogin ? storageState : null);
-            const page = await ctx.newPage();
-            errors = B.collectErrors(page);
-            await page.goto(project.url, { waitUntil: 'domcontentloaded' }).catch((e) => errors.push({ type: 'nav', text: e.message.slice(0, 300) }));
-            await B.settle(page);
-            const tcHooks = {
-              isCancelled,
-              onStep: async (step, shot) => {
-                step.shotId = await saveShot(shot);
-                steps.push(step);
-                await resRef.update({ steps });
-                emit({ type: 'step', tcId: tc.id, i: step.i });
-              },
-            };
-            r = engine === 'noai'
-              ? await runNoAiTestcase({ page, tc, startUrl: project.url, secrets, errors, hooks: tcHooks })
-              : await runTestcase({ page, llm, tc, startUrl: project.url, secrets, useVision: llm.useVision, errors, maxSteps: 18, hooks: tcHooks });
-          }
-        } catch (e) {
-          r = { status: 'blocked', actual: '', reason: 'Lỗi khi chạy: ' + String(e.message || e).slice(0, 500) };
-        } finally {
-          if (ctx) await ctx.close().catch(() => {});
+      const sessions = {
+        guest: { ctx: null, page: null, errors: null },
+        auth: { ctx: null, page: null, errors: null },
+      };
+      const getSession = async (needsLogin) => {
+        const key = needsLogin && project.login?.enabled ? 'auth' : 'guest';
+        const s = sessions[key];
+        if (!s.ctx) {
+          s.ctx = await B.newContext(browser, key === 'auth' ? storageState : null);
         }
-        totals[r.status] = (totals[r.status] || 0) + 1;
-        totals.done += 1;
-        await resRef.update({ status: r.status, actual: r.actual, reason: r.reason, errors: errors.slice(0, 30), durationMs: Date.now() - t0 });
-        await runRef.update({ totals });
-        emit({ type: 'tc_done', tcId: tc.id, status: r.status });
+        if (!s.page || s.page.isClosed()) {
+          s.page = await s.ctx.newPage();
+          s.errors = B.collectErrors(s.page);
+          await s.page.goto(project.url, { waitUntil: 'domcontentloaded' }).catch((e) => s.errors.push({ type: 'nav', text: e.message.slice(0, 300) }));
+          await B.settle(s.page);
+        }
+        return s;
+      };
+
+      let order = 0;
+      try {
+        for (const tc of testcases) {
+          if (isCancelled()) break;
+          order += 1;
+          await runRef.update({ current: { id: tc.id, title: tc.title } });
+          emit({ type: 'tc_start', tcId: tc.id });
+          const resRef = runRef.collection('results').doc(tc.id.replace(/\//g, '_'));
+          const steps = [];
+          await resRef.set({ tcId: tc.id, title: tc.title, order, status: 'running', steps, errors: [], startedAt: Date.now() });
+          const t0 = Date.now();
+          let r;
+          let tcErrors = [];
+          try {
+            if (tc.requiresLogin && project.login?.enabled && !storageState) {
+              r = { status: 'blocked', actual: '', reason: 'Testcase cần đăng nhập nhưng bot không đăng nhập được' };
+            } else {
+              const s = await getSession(Boolean(tc.requiresLogin));
+              s.errors.length = 0; // start fresh error log for this testcase while keeping live page/SPA state
+              const tcHooks = {
+                isCancelled,
+                onStep: async (step, shot) => {
+                  step.shotId = await saveShot(shot);
+                  steps.push(step);
+                  await resRef.update({ steps });
+                  emit({ type: 'step', tcId: tc.id, i: step.i });
+                },
+              };
+              r = engine === 'noai'
+                ? await runNoAiTestcase({ page: s.page, tc, startUrl: project.url, secrets, errors: s.errors, hooks: tcHooks })
+                : await runTestcase({ page: s.page, llm, tc, startUrl: project.url, secrets, useVision: llm.useVision, errors: s.errors, maxSteps: 18, hooks: tcHooks });
+              tcErrors = s.errors.slice(0, 30);
+            }
+          } catch (e) {
+            r = { status: 'blocked', actual: '', reason: 'Lỗi khi chạy: ' + String(e.message || e).slice(0, 500) };
+          }
+          totals[r.status] = (totals[r.status] || 0) + 1;
+          totals.done += 1;
+          await resRef.update({ status: r.status, actual: r.actual, reason: r.reason, errors: tcErrors, durationMs: Date.now() - t0 });
+          await runRef.update({ totals });
+          emit({ type: 'tc_done', tcId: tc.id, status: r.status });
+        }
+      } finally {
+        if (sessions.guest.ctx) await sessions.guest.ctx.close().catch(() => {});
+        if (sessions.auth.ctx) await sessions.auth.ctx.close().catch(() => {});
       }
 
       const status = isCancelled() ? 'cancelled' : 'completed';

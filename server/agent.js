@@ -13,7 +13,8 @@ Given a target web page (its structure and visible text) and a test scenario wri
 Rules:
 - Cover the happy path first, then negative/edge cases (empty fields, invalid formats, boundary values, wrong credentials...).
 - Each step must be a single concrete UI action or check the agent can perform on the website ("Nhập 'abc' vào ô Email", "Bấm nút Đăng nhập", "Kiểm tra hiển thị thông báo lỗi").
-- "expected" must be observable on screen (text, URL change, element visible...).
+- "expected" must be observable on screen (visible text, item shown in cart, count changed, element visible...). NEVER guess or hardcode URL paths (like "/cart" or "/checkout") unless that exact path was observed in PAGE ANALYSIS.
+- When a testcase depends on prior state (e.g. viewing/updating/removing a product in cart), write that clearly in "preconditions" (e.g. "Đã có ít nhất 1 sản phẩm trong giỏ hàng").
 - When a test needs the account credentials, write the literal placeholders {{USERNAME}} and {{PASSWORD}} (never invent real credentials).
 - Set requiresLogin=true if the testcase must start from an already-logged-in session; false if it tests login itself or public pages.
 - Use ids CL-01, CL-02... and TC-01, TC-02...; link testcases to checklist ids.
@@ -80,9 +81,13 @@ Finish with:
 - "passed": every expected result was observed.
 - "failed": the application behaves differently from the expected result (this is a BUG in the app).
 - "blocked": you could not execute the steps (element missing, page crash, unclear testcase, captcha...).
-- When a popup/modal is open ([MODAL] elements), interact with elements inside the modal first (e.g. choose variant, click "Thêm vào giỏ" / confirm) rather than clicking background elements.
-- Ignore unrelated background network/console errors (e.g. analytics/tracking 405/404) unless the testcase specifically checks console/network errors; judge pass/fail strictly by the testcase's expected UI result.
-Be strict: only pass when the expected result is clearly visible. Do not repeat the same failing action more than twice.
+- THINK LIKE A REAL HUMAN QA TESTER:
+  1. You continue in the SAME browser tab from the previous testcase (keeping cart, cookies, and SPA state). To return to home or open cart, prefer clicking in-page buttons/links (e.g. "Trang chủ", "Quay lại trang chủ", "Giỏ hàng") rather than "goto", because full page reloads can wipe SPA in-memory state.
+  2. Check PRECONDITIONS first! If the testcase requires prior state (e.g. "Đã có sản phẩm trong giỏ hàng") and the current page does NOT yet satisfy it (e.g. cart shows 0 or is empty), PERFORM THE SETUP FIRST (e.g. add a product to cart) and then verify the testcase. Never report "failed" simply because you skipped setting up the precondition.
+  3. When a popup/modal is open ([MODAL] elements), interact with elements inside the modal first (e.g. choose variant, click "Thêm vào giỏ" / confirm) rather than clicking background elements.
+  4. Judge by REAL functional outcome, NOT rigid guessed URL slugs or exact English words (e.g. if the expected text mentions "/cart" but the Vietnamese site opens "/gio-hang" and displays the cart items properly, that is PASSED).
+  5. Ignore unrelated background network/console errors (e.g. analytics/tracking 405/404) unless the testcase specifically checks console/network errors.
+Be strict on real bugs, fair on real behavior. Do not repeat the same failing action more than twice.
 ${LANG_NOTE}
 Respond JSON only: {"thought":"short reasoning","action":{...}} or {"thought":"...","done":{...}}`;
 
