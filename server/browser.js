@@ -74,6 +74,7 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
           '[role=menuitem]', '[role=option]', '[role=switch]', '[role=combobox]', '[contenteditable=true]',
           '[onclick]', '[tabindex]:not([tabindex="-1"])',
         ].join(',');
+        const clean = (s, n = 80) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
         const isVisible = (el) => {
           const r = el.getBoundingClientRect();
           if (r.width < 2 || r.height < 2) return false;
@@ -81,13 +82,63 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
           if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) return false;
           return r.bottom > -200 && r.top < window.innerHeight * 3;
         };
-        const clean = (s, n = 80) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
-        const out = [];
-        let id = 0;
+        const isClickableAt = (el, r) => {
+          const cx = Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1);
+          const cy = Math.min(Math.max(r.top + r.height / 2, 1), window.innerHeight - 1);
+          const top = document.elementFromPoint(cx, cy);
+          if (!top) return false;
+          if (top === el || el.contains(top) || top.contains(el)) return true;
+          if (el.labels && Array.from(el.labels).some((l) => l === top || l.contains(top))) return true;
+          return false;
+        };
+
+        // Detect topmost visible modal / dialog / fixed popup covering the center of viewport.
+        let activeModal = null;
+        const centerEl = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+        let cur = centerEl;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          const st = getComputedStyle(cur);
+          const role = cur.getAttribute('role') || '';
+          const isModalLike =
+            role === 'dialog' ||
+            role === 'alertdialog' ||
+            cur.getAttribute('aria-modal') === 'true' ||
+            (cur.tagName === 'DIALOG' && cur.open) ||
+            ((st.position === 'fixed' || st.position === 'absolute') && Number(st.zIndex) >= 10 && cur.innerText && cur.innerText.trim().length > 10);
+          if (isModalLike) {
+            activeModal = cur;
+            break;
+          }
+          cur = cur.parentElement;
+        }
+
+        const inModal = [];
+        const onScreen = [];
+        const offScreen = [];
+
         for (const el of document.querySelectorAll(sel)) {
-          if (out.length >= maxElements) break;
           if (!isVisible(el)) continue;
           if (el.disabled && el.tagName !== 'BUTTON') continue;
+          const r = el.getBoundingClientRect();
+          const inViewport = r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+          if (inViewport) {
+            if (!isClickableAt(el, r)) continue; // skip elements covered by modal backdrop/overlay
+            if (activeModal && activeModal.contains(el)) inModal.push(el);
+            else onScreen.push(el);
+          } else {
+            offScreen.push(el);
+          }
+        }
+
+        // Prioritize: elements inside active modal -> unobstructed on-screen -> off-screen
+        const ordered = activeModal
+          ? [...inModal, ...onScreen, ...offScreen]
+          : [...onScreen, ...offScreen];
+
+        const out = [];
+        let id = 0;
+        for (const el of ordered) {
+          if (out.length >= maxElements) break;
           id += 1;
           el.setAttribute('data-wtb', String(id));
           const tag = el.tagName.toLowerCase();
@@ -103,6 +154,7 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
             tag,
             type: type || undefined,
             role: el.getAttribute('role') || undefined,
+            inModal: activeModal && activeModal.contains(el) ? true : undefined,
             text: clean(el.innerText || el.value, 80) || undefined,
             label: clean(labelText || el.getAttribute('aria-label') || el.getAttribute('title'), 60) || undefined,
             placeholder: clean(el.getAttribute('placeholder'), 50) || undefined,
@@ -118,7 +170,10 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
           }
           out.push(item);
         }
-        const text = clean(document.body ? document.body.innerText : '', maxText);
+
+        const modalText = activeModal ? clean(activeModal.innerText, Math.floor(maxText * 0.6)) : '';
+        const bodyText = clean(document.body ? document.body.innerText : '', modalText ? Math.floor(maxText * 0.4) : maxText);
+        const text = modalText ? `[POPUP / MODAL ĐANG MỞ]: ${modalText}\n\n[TRANG CHÍNH]: ${bodyText}` : bodyText;
         return { elements: out, text, title: document.title, url: location.href };
       },
       { maxElements, maxText }
@@ -131,7 +186,7 @@ async function snapshot(page, { maxElements = 120, maxText = 3000 } = {}) {
 
 function formatSnapshot(snap) {
   const lines = snap.elements.map((e) => {
-    const parts = [`[${e.id}] <${e.tag}${e.type ? ' type=' + e.type : ''}${e.role ? ' role=' + e.role : ''}>`];
+    const parts = [`[${e.id}]${e.inModal ? ' [MODAL]' : ''} <${e.tag}${e.type ? ' type=' + e.type : ''}${e.role ? ' role=' + e.role : ''}>`];
     if (e.text) parts.push(`"${e.text}"`);
     if (e.label) parts.push(`label="${e.label}"`);
     if (e.placeholder) parts.push(`placeholder="${e.placeholder}"`);
