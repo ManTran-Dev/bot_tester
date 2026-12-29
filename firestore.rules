@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - /teams/{teamId}: name (string), ownerId (string), memberIds (list<string>), members (map), inviteEmails (list<string>), llm (map|null, non-secret metadata only), createdAt (number).
+// - /teamSecrets/{teamId}: server-only document containing AI API keys and target site login passwords.
+// - /teams/{teamId}/projects/{projectId}: name (string), url (string), scenario (string), login (map, non-secret metadata only), summary (string), checklist (list), testcases (list), lastRun (map|null), createdAt (number), updatedAt (number).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}: projectId (string), status (string), startedAt (number), finishedAt (number|null), startedBy (map), totals (map), url (string), model (string), suite (map), current (map|null), login (map|null), error (string|null).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}/results/{resultId}: tcId (string), title (string), order (number), status (string), steps (list), errors (list), actual (string), reason (string), durationMs (number).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}/shots/{shotId}: data (string, base64 JPEG), createdAt (number).
+//
+// Access Matrix (all writes go exclusively through the backend Admin SDK after ID token verification):
+// - /teamSecrets/{teamId}: get/list/create/update/delete -> NONE (server only).
+// - /teams/{teamId}: get/list -> authenticated team members (uid in resource.data.memberIds); create/update/delete -> NONE (server only).
+// - /teams/{teamId}/projects/{projectId}: get/list -> authenticated members of parent team; create/update/delete -> NONE (server only).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}: get/list -> authenticated members of parent team; create/update/delete -> NONE (server only).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}/results/{resultId}: get/list -> authenticated members of parent team; create/update/delete -> NONE (server only).
+// - /teams/{teamId}/projects/{projectId}/runs/{runId}/shots/{shotId}: get/list -> authenticated members of parent team; create/update/delete -> NONE (server only).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isTeamMember(teamId) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/teams/$(teamId))
+        && request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.get('memberIds', []);
+    }
+
+    match /teamSecrets/{teamId} {
+      allow read, write: if false;
+    }
+
+    match /teams/{teamId} {
+      allow get, list: if isAuthenticated()
+        && request.auth.uid in resource.data.memberIds;
+      allow write: if false;
+
+      match /projects/{projectId} {
+        allow get, list: if isTeamMember(teamId);
+        allow write: if false;
+
+        match /runs/{runId} {
+          allow get, list: if isTeamMember(teamId);
+          allow write: if false;
+
+          match /results/{resultId} {
+            allow get, list: if isTeamMember(teamId);
+            allow write: if false;
+          }
+
+          match /shots/{shotId} {
+            allow get, list: if isTeamMember(teamId);
+            allow write: if false;
+          }
+        }
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

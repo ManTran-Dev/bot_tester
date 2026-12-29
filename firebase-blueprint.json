@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "Team": {
+      "title": "Team",
+      "description": "A QA team sharing test projects, AI settings metadata, and run history. Managed exclusively by the backend API.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Display name of the team" },
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the team owner" },
+        "memberIds": { "type": "array", "items": { "type": "string" }, "description": "UIDs of all members who can read this team" },
+        "members": { "type": "object", "description": "Map of UID to member profile {email, name, picture, role, joinedAt}" },
+        "inviteEmails": { "type": "array", "items": { "type": "string" }, "description": "Pending invited email addresses" },
+        "llm": { "type": "object", "description": "Non-secret AI configuration metadata (no API key)" },
+        "createdAt": { "type": "number", "description": "Unix epoch ms when created" }
+      },
+      "required": ["name", "ownerId", "memberIds", "createdAt"]
+    },
+    "TeamSecrets": {
+      "title": "TeamSecrets",
+      "description": "Server-only secrets document holding AI API keys and target site login passwords. Clients have zero read/write access.",
+      "type": "object",
+      "properties": {
+        "llm": { "type": "object", "description": "Full LLM configuration including apiKey" },
+        "projects": { "type": "object", "description": "Map of projectId to { password }" }
+      }
+    },
+    "Project": {
+      "title": "Project",
+      "description": "A website testing project belonging to a team, containing URL, scenario, checklist, and testcases.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string" },
+        "scenario": { "type": "string" },
+        "login": { "type": "object", "description": "Non-secret login metadata (enabled, loginUrl, username, hasPassword, hint, successText)" },
+        "summary": { "type": "string" },
+        "checklist": { "type": "array", "items": { "type": "object" } },
+        "testcases": { "type": "array", "items": { "type": "object" } },
+        "lastRun": { "type": "object" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["name", "url", "createdAt", "updatedAt"]
+    },
+    "TestRun": {
+      "title": "TestRun",
+      "description": "A single automated test execution record for a project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "status": { "type": "string", "enum": ["running", "completed", "cancelled", "error"] },
+        "startedAt": { "type": "number" },
+        "finishedAt": { "type": "number" },
+        "startedBy": { "type": "object" },
+        "totals": { "type": "object" },
+        "url": { "type": "string" },
+        "model": { "type": "string" }
+      },
+      "required": ["projectId", "status", "startedAt"]
+    },
+    "TestResult": {
+      "title": "TestResult",
+      "description": "Per-testcase execution result inside a TestRun.",
+      "type": "object",
+      "properties": {
+        "tcId": { "type": "string" },
+        "title": { "type": "string" },
+        "order": { "type": "number" },
+        "status": { "type": "string", "enum": ["running", "passed", "failed", "blocked"] },
+        "steps": { "type": "array", "items": { "type": "object" } },
+        "errors": { "type": "array", "items": { "type": "object" } },
+        "actual": { "type": "string" },
+        "reason": { "type": "string" },
+        "durationMs": { "type": "number" }
+      },
+      "required": ["tcId", "title", "order", "status"]
+    },
+    "Screenshot": {
+      "title": "Screenshot",
+      "description": "Base64-encoded JPEG screenshot captured during a test step.",
+      "type": "object",
+      "properties": {
+        "data": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["data", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Team metadata and membership list. Readable only by team members; written only by backend Admin SDK."
+    },
+    "/teamSecrets/{teamId}": {
+      "schema": { "$ref": "#/entities/TeamSecrets" },
+      "description": "Server-only secrets (API keys, target site passwords). Completely blocked from client access."
+    },
+    "/teams/{teamId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Projects belonging to a team. Readable only by team members; written only by backend Admin SDK."
+    },
+    "/teams/{teamId}/projects/{projectId}/runs/{runId}": {
+      "schema": { "$ref": "#/entities/TestRun" },
+      "description": "Test run records. Readable only by team members; written only by backend Admin SDK."
+    },
+    "/teams/{teamId}/projects/{projectId}/runs/{runId}/results/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResult" },
+      "description": "Testcase results inside a run. Readable only by team members; written only by backend Admin SDK."
+    },
+    "/teams/{teamId}/projects/{projectId}/runs/{runId}/shots/{shotId}": {
+      "schema": { "$ref": "#/entities/Screenshot" },
+      "description": "Step screenshots inside a run. Readable only by team members; written only by backend Admin SDK."
+    }
+  }
+}

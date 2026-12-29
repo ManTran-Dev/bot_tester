@@ -1,0 +1,28 @@
+{
+  "name": "webtest-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI bot that generates checklists/testcases for a website and executes them in a real browser.",
+  "main": "server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "vite",
+    "build": "vite build",
+    "browsers": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium-headless-shell && rm -rf node_modules/playwright-core/.local-browsers/ffmpeg-*",
+    "bundle-libs": "bash scripts/bundle-chrome-libs.sh"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2",
+    "playwright": "1.49.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "firebase": "^11.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^6.0.7",
+    "xlsx": "^0.18.5"
+  }
+}
