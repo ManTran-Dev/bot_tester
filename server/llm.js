@@ -141,8 +141,31 @@ async function complete(cfg, { system, user, imageBase64, json = true, maxTokens
   try {
     data = await postJson(`${baseUrl}/chat/completions`, headers, json ? { ...body, response_format: { type: 'json_object' } } : body);
   } catch (e) {
-    // Some compatible servers reject response_format; retry once without it.
-    if (json && /response_format|json_object|400/i.test(e.message)) {
+    // Some compatible servers reject response_format or image content arrays on text-only models.
+    const msg = String(e.message || '');
+    const isVisionRejected = Boolean(imageBase64) && /content must be a string|image|vision|multimodal/i.test(msg);
+    if (isVisionRejected) {
+      const textOnlyBody = {
+        ...body,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+      };
+      try {
+        data = await postJson(
+          `${baseUrl}/chat/completions`,
+          headers,
+          json ? { ...textOnlyBody, response_format: { type: 'json_object' } } : textOnlyBody
+        );
+      } catch (e2) {
+        if (json && /response_format|json_object|400/i.test(e2.message)) {
+          data = await postJson(`${baseUrl}/chat/completions`, headers, textOnlyBody);
+        } else {
+          throw e2;
+        }
+      }
+    } else if (json && /response_format|json_object|400/i.test(msg)) {
       data = await postJson(`${baseUrl}/chat/completions`, headers, body);
     } else {
       throw e;
